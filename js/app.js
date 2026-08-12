@@ -6,7 +6,6 @@
 
   const START = new Date("2023-06-20T00:00:00Z");
   const END = new Date("2026-09-01T00:00:00Z");
-  const DAY = 86400000;
   const WORLD = 2400;
   const OX = WORLD / 2;
   const OY = WORLD / 2;
@@ -46,6 +45,7 @@
     minimap: document.getElementById("minimap"),
     years: document.getElementById("year-overlay"),
     source: document.getElementById("source-note"),
+    status: document.getElementById("status"),
   };
 
   const YEAR_MARKS = [
@@ -67,6 +67,9 @@
     layout: null,
     cam: { x: OX, y: OY, k: 0.55 },
     anim: null,
+    suppressClick: false,
+    lastFocus: null,
+    searchTimer: null,
   };
 
   const kindLabel = {
@@ -211,11 +214,21 @@
     const { x, y, k } = state.cam;
     const vw = els.viewport.clientWidth;
     const vh = els.viewport.clientHeight;
+    if (!vw || !vh) return;
     els.sky.style.transform = `translate(${vw / 2 - x * k}px, ${vh / 2 - y * k}px) scale(${k})`;
     els.sky.classList.toggle("zoom-far", k < 0.62);
     els.sky.classList.toggle("zoom-near", k > 1.25);
+    sizeNodes();
     placeYearLabels();
     drawMinimap();
+  }
+
+  function sizeNodes() {
+    const k = Math.max(state.cam.k, 0.2);
+    document.querySelectorAll(".node").forEach((n) => {
+      n.style.setProperty("--k", String(k));
+      n.style.transform = "translate(-50%, -50%)";
+    });
   }
 
   function stopAnim() {
@@ -251,15 +264,25 @@
 
   function fitAll() {
     const pts = Object.values(state.layout.positions);
+    for (const b of branches) {
+      const list = branchList(b.id);
+      if (!list.length) continue;
+      const last = list[list.length - 1];
+      pts.push(polar(radiusOf(last.date) + 70, state.layout.angles[last.id]));
+    }
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
-    const pad = 80;
-    const w = Math.max(400, Math.max(...xs) - Math.min(...xs) + pad * 2);
-    const h = Math.max(400, Math.max(...ys) - Math.min(...ys) + pad * 2);
+    const pad = 110;
+    const minx = Math.min(...xs);
+    const maxx = Math.max(...xs);
+    const miny = Math.min(...ys);
+    const maxy = Math.max(...ys);
+    const w = Math.max(400, maxx - minx + pad * 2);
+    const h = Math.max(400, maxy - miny + pad * 2);
     const vw = els.viewport.clientWidth;
     const vh = els.viewport.clientHeight;
-    const k = Math.max(MIN_K, Math.min(1.1, Math.min(vw / w, vh / h) * 0.92));
-    flyTo({ x: OX, y: OY, k });
+    const k = Math.max(MIN_K, Math.min(1.15, Math.min(vw / w, vh / h) * 0.9));
+    flyTo({ x: (minx + maxx) / 2, y: (miny + maxy) / 2, k });
   }
 
   function reveal(id, extraK) {
@@ -318,8 +341,9 @@
     els.years.replaceChildren(
       ...YEAR_MARKS.map((mark) => {
         const r = radiusOf(mark.iso);
-        const sx = (OX - x) * k + vw / 2;
-        const sy = (OY - r - y) * k + vh / 2;
+        const markPt = polar(r, 108);
+        const sx = (markPt.x - x) * k + vw / 2;
+        const sy = (markPt.y - y) * k + vh / 2;
         if (sx < 24 || sx > vw - 24 || sy < 8 || sy > vh - 8) return null;
         const el = document.createElement("span");
         el.className = "year-chip" + (mark.now ? " now" : "");
@@ -403,9 +427,15 @@
         const bow = 48;
         const cx = mx + (vx / len) * bow;
         const cy = my + (vy / len) * bow;
+        const srcNode = byId[src];
+        const dim =
+          state.filter !== "all" &&
+          node.branch !== state.filter &&
+          srcNode?.branch !== state.filter;
         const kin = ns("path");
         kin.setAttribute("class", "wire-kin");
         kin.setAttribute("stroke-width", "1.25");
+        kin.setAttribute("opacity", dim ? "0.06" : "0.9");
         kin.setAttribute("d", `M ${p0.x} ${p0.y} Q ${cx} ${cy} ${p1.x} ${p1.y}`);
         kin.dataset.a = src;
         kin.dataset.b = node.id;
@@ -461,6 +491,11 @@
         btn.innerHTML = `<i></i>${b.name}`;
         btn.addEventListener("click", () => {
           state.filter = b.id;
+          if (b.id !== "all") {
+            state.query = "";
+            els.search.value = "";
+            setStatus("");
+          }
           render();
           if (b.id === "all") fitAll();
           else {
@@ -501,15 +536,17 @@
       const len = Math.hypot(outward.x, outward.y) || 1;
       const cx = (outward.x / len) * 22;
       const cy = (outward.y / len) * 22;
-      btn.innerHTML = `<span class="halo"></span><span class="orb"></span><span class="caption" style="transform:translate(calc(-50% + ${cx}px), ${cy}px)">${node.short}</span>`;
+      btn.innerHTML = `<span class="hit"></span><span class="halo"></span><span class="orb"></span><span class="caption" style="transform:translate(calc(-50% + ${cx}px), ${cy}px)">${node.short}</span>`;
       btn.addEventListener("pointerenter", (e) => showHover(node, e.currentTarget));
       btn.addEventListener("pointerleave", hideHover);
       btn.addEventListener("focus", (e) => showHover(node, e.currentTarget));
       btn.addEventListener("blur", hideHover);
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (state.suppressClick) return;
         openDossier(node.id);
       });
+      btn.addEventListener("dblclick", (e) => e.stopPropagation());
       els.nodes.appendChild(btn);
     }
   }
@@ -576,9 +613,11 @@
   function openDossier(id) {
     const node = byId[id];
     if (!node) return;
+    if (!state.openId) state.lastFocus = document.activeElement;
     state.openId = id;
     hideHover();
     els.layer.hidden = false;
+    document.querySelector(".stage")?.setAttribute("aria-hidden", "true");
     history.replaceState(null, "", "#" + id);
     paintDossier(node);
     lightWires(id);
@@ -591,10 +630,13 @@
   function closeDossier() {
     state.openId = null;
     els.layer.hidden = true;
+    document.querySelector(".stage")?.removeAttribute("aria-hidden");
     if (parseHash()) history.replaceState(null, "", location.pathname + location.search);
     document.querySelectorAll(".node.is-open").forEach((n) => n.classList.remove("is-open"));
     lightWires(null);
     setGhost(null);
+    if (state.lastFocus && document.contains(state.lastFocus)) state.lastFocus.focus();
+    state.lastFocus = null;
   }
 
   function neighbors(node) {
@@ -655,6 +697,47 @@
       });
     });
     els.dossier.scrollTop = 0;
+    els.dossier.onkeydown = (e) => {
+      if (e.key !== "Tab") return;
+      const items = [...els.dossier.querySelectorAll("a[href], button:not([disabled])")];
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+  }
+
+  function setStatus(text) {
+    if (!els.status) return;
+    if (!text) {
+      els.status.hidden = true;
+      els.status.textContent = "";
+      return;
+    }
+    els.status.hidden = false;
+    els.status.textContent = text;
+  }
+
+  function applySearch(q) {
+    state.query = q;
+    render();
+    if (!q) {
+      setStatus("");
+      return;
+    }
+    const hits = nodes.filter((n) => matches(n) && n.branch !== "origin");
+    if (!hits.length) {
+      setStatus("没有匹配的星星");
+      return;
+    }
+    setStatus(`${hits.length} 颗星 · Enter 打开第一颗`);
+    reveal(hits[0].id);
   }
 
   function drawMinimap() {
@@ -663,9 +746,11 @@
     const w = c.width;
     const h = c.height;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "rgba(255,255,255,0.03)";
+    ctx.save();
     ctx.beginPath();
     ctx.arc(w / 2, h / 2, w / 2 - 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = "rgba(255,255,255,0.03)";
     ctx.fill();
     const scale = (w / 2 - 10) / (R1 + 40);
     const map = (p) => ({
@@ -695,6 +780,7 @@
     const tl = map({ x: state.cam.x - vw / 2, y: state.cam.y - vh / 2 });
     ctx.strokeStyle = "rgba(232,213,163,0.7)";
     ctx.strokeRect(tl.x, tl.y, vw * scale, vh * scale);
+    ctx.restore();
   }
 
   function render() {
@@ -708,6 +794,17 @@
     if (state.openId) lightWires(state.openId);
   }
 
+  function zoomAt(mx, my, nextK) {
+    const rect = els.viewport.getBoundingClientRect();
+    const k = Math.max(MIN_K, Math.min(MAX_K, nextK));
+    const wx = state.cam.x + (mx - rect.width / 2) / state.cam.k;
+    const wy = state.cam.y + (my - rect.height / 2) / state.cam.k;
+    state.cam.k = k;
+    state.cam.x = wx - (mx - rect.width / 2) / k;
+    state.cam.y = wy - (my - rect.height / 2) / k;
+    applyCam();
+  }
+
   function bindCamera() {
     let dragging = false;
     let sx = 0;
@@ -715,9 +812,25 @@
     let cx = 0;
     let cy = 0;
     let moved = false;
+    const pointers = new Map();
+    let pinch = null;
 
     els.viewport.addEventListener("pointerdown", (e) => {
-      if (e.target.closest(".node, .hud, .minimap")) return;
+      if (e.target.closest(".hud, .minimap")) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = {
+          dist: Math.hypot(a.x - b.x, a.y - b.y),
+          mx: (a.x + b.x) / 2,
+          my: (a.y + b.y) / 2,
+          k: state.cam.k,
+        };
+        dragging = false;
+        stopAnim();
+        return;
+      }
+      if (e.target.closest(".node")) return;
       dragging = true;
       moved = false;
       sx = e.clientX;
@@ -729,17 +842,33 @@
       els.viewport.setPointerCapture(e.pointerId);
     });
     els.viewport.addEventListener("pointermove", (e) => {
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch.dist > 8) {
+          const rect = els.viewport.getBoundingClientRect();
+          zoomAt(pinch.mx - rect.left, pinch.my - rect.top, pinch.k * (dist / pinch.dist));
+        }
+        return;
+      }
       if (!dragging) return;
       const dx = e.clientX - sx;
       const dy = e.clientY - sy;
-      if (Math.hypot(dx, dy) > 3) moved = true;
+      if (Math.hypot(dx, dy) > 4) moved = true;
       state.cam.x = cx - dx / state.cam.k;
       state.cam.y = cy - dy / state.cam.k;
       applyCam();
     });
-    const stop = () => {
+    const stop = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (moved) state.suppressClick = true;
       dragging = false;
       els.viewport.classList.remove("is-dragging");
+      setTimeout(() => {
+        state.suppressClick = false;
+      }, 40);
     };
     els.viewport.addEventListener("pointerup", stop);
     els.viewport.addEventListener("pointercancel", stop);
@@ -750,37 +879,26 @@
         e.preventDefault();
         stopAnim();
         const rect = els.viewport.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
-        const wx = state.cam.x + (mx - rect.width / 2) / state.cam.k;
-        const wy = state.cam.y + (my - rect.height / 2) / state.cam.k;
         const factor = e.deltaY > 0 ? 0.9 : 1.12;
-        const k = Math.max(MIN_K, Math.min(MAX_K, state.cam.k * factor));
-        state.cam.k = k;
-        state.cam.x = wx - (mx - rect.width / 2) / k;
-        state.cam.y = wy - (my - rect.height / 2) / k;
-        applyCam();
+        zoomAt(e.clientX - rect.left, e.clientY - rect.top, state.cam.k * factor);
       },
       { passive: false }
     );
 
     els.viewport.addEventListener("dblclick", (e) => {
-      if (e.target.closest(".node")) return;
+      if (e.target.closest(".node") || state.suppressClick) return;
       const rect = els.viewport.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      const wx = state.cam.x + (mx - rect.width / 2) / state.cam.k;
-      const wy = state.cam.y + (my - rect.height / 2) / state.cam.k;
-      flyTo({ x: wx, y: wy, k: Math.min(MAX_K, state.cam.k * 1.45) });
+      zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.min(MAX_K, state.cam.k * 1.45));
     });
 
     els.minimap.addEventListener("click", (e) => {
       const r = els.minimap.getBoundingClientRect();
+      if (!r.width || !r.height) return;
       const x = e.clientX - r.left;
       const y = e.clientY - r.top;
       const scale = (els.minimap.width / 2 - 10) / (R1 + 40);
-      const wx = OX + ((x * (els.minimap.width / r.width) - els.minimap.width / 2) / scale);
-      const wy = OY + ((y * (els.minimap.height / r.height) - els.minimap.height / 2) / scale);
+      const wx = OX + (x * (els.minimap.width / r.width) - els.minimap.width / 2) / scale;
+      const wy = OY + (y * (els.minimap.height / r.height) - els.minimap.height / 2) / scale;
       flyTo({ x: wx, y: wy, k: state.cam.k });
     });
   }
@@ -814,23 +932,32 @@
     });
 
     els.search.addEventListener("input", () => {
-      state.query = els.search.value.trim();
-      render();
+      clearTimeout(state.searchTimer);
+      const q = els.search.value.trim();
+      state.searchTimer = setTimeout(() => applySearch(q), 120);
+    });
+    els.search.addEventListener("search", () => applySearch(els.search.value.trim()));
+    els.search.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
       const hit = nodes.find((n) => matches(n) && n.branch !== "origin");
-      if (state.query && hit) reveal(hit.id);
+      if (hit) openDossier(hit.id);
     });
     els.jump.addEventListener("click", () => {
       const latest = nodes.find((n) => n.latest) || nodes[nodes.length - 1];
       openDossier(latest.id);
     });
     els.fit.addEventListener("click", () => {
+      if (state.openId) closeDossier();
       state.filter = "all";
       state.query = "";
       els.search.value = "";
+      setStatus("");
       render();
       fitAll();
     });
     els.reset.addEventListener("click", () => {
+      if (state.openId) closeDossier();
       flyTo({ x: OX, y: OY, k: 1.15 });
     });
     els.toggleRings.addEventListener("click", () => {
@@ -843,7 +970,21 @@
     els.scrim.addEventListener("click", closeDossier);
 
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeDossier();
+      const typing =
+        e.target &&
+        (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable);
+      if (e.key === "Escape") {
+        if (state.openId) {
+          closeDossier();
+          return;
+        }
+        if (state.query || els.search.value) {
+          els.search.value = "";
+          applySearch("");
+          return;
+        }
+      }
+      if (typing) return;
       if (e.key === "/" && document.activeElement !== els.search) {
         e.preventDefault();
         els.search.focus();
@@ -888,6 +1029,7 @@
     window.addEventListener("hashchange", () => {
       const id = parseHash();
       if (id && byId[id]) openDossier(id);
+      else if (state.openId) closeDossier();
     });
   }
 
