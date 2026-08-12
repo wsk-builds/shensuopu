@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
-    <title>深索谱 · DeepSeek 重大发布横向进化树</title>
+    <title>深索谱 · DeepSeek 星图</title>
     <meta
       name="description"
-      content="从 2023 年杭州深度求索成立的一个点出发，向右生长的 DeepSeek 模型与功能进化树。按类型分枝、按时间排列，悬停阅读短笺，点击打开完整档案。"
+      content="以深度求索成立为原点的星状谱系。时间是半径，分枝是星座臂，跨枝血缘用虚线相连。悬停阅读短笺，点击打开档案。"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="css/app.css" />
   </head>
   <body>
-    <a class="skip" href="#viewport">跳到进化树</a>
+    <a class="skip" href="#viewport">跳到星图</a>
     <div class="atmosphere" aria-hidden="true"></div>
     <div class="vignette" aria-hidden="true"></div>
 
@@ -26,41 +26,56 @@
       <div class="mast-brand">
         <img class="emblem" src="assets/emblem.jpg" width="56" height="56" alt="" />
         <div>
-          <p class="kicker">DeepSeek Lineage · 2023 — 2026</p>
+          <p class="kicker">DeepSeek Star Atlas · 2023 — 2026</p>
           <h1>深索谱</h1>
         </div>
       </div>
       <p class="mast-lede">
-        从一个点向右生长。同一种能力走同一根枝，按时间依次落子。
-        靠近节点阅读短笺，点开查看完整档案与官方出处。
+        原点是成立那一天。越晚的发布离它越远。同一种能力走同一条星臂，
+        跨枝的血缘用虚线相连。拖动星空，滚轮靠近。
       </p>
       <div class="mast-tools">
         <label class="search">
           <span class="sr-only">搜索节点</span>
           <input id="search" type="search" placeholder="搜索模型、日期或关键词" autocomplete="off" />
         </label>
-        <button class="ghost" id="jump-latest" type="button">跳到最新</button>
-        <button class="ghost" id="reset-view" type="button">重置视野</button>
+        <button class="ghost" id="jump-latest" type="button">飞向最新</button>
+        <button class="ghost" id="fit-view" type="button">看全图</button>
+        <button class="ghost" id="reset-view" type="button">回到原点</button>
       </div>
     </header>
 
-    <nav class="chips" id="chips" aria-label="按枝过滤"></nav>
+    <nav class="chips" id="chips" aria-label="按星座臂过滤"></nav>
 
     <main class="stage">
-      <aside class="rail-legend" id="legend" aria-label="分枝图例"></aside>
       <div class="viewport" id="viewport" tabindex="0">
-        <div class="canvas" id="canvas">
-          <div class="years" id="years"></div>
+        <div class="year-overlay" id="year-overlay" aria-hidden="true"></div>
+        <div class="sky" id="sky">
+          <svg class="rings" id="rings" aria-hidden="true"></svg>
           <svg class="wires" id="wires" aria-hidden="true"></svg>
+          <div class="dust" id="dust" aria-hidden="true"></div>
           <div class="nodes" id="nodes"></div>
+          <div class="arm-labels" id="arm-labels"></div>
         </div>
       </div>
+
+      <aside class="hud" aria-label="星图图例">
+        <button class="ghost tight" id="toggle-rings" type="button" aria-pressed="true">年轮</button>
+        <ul class="key">
+          <li><i class="key-arm"></i>实线 · 同枝血脉</li>
+          <li><i class="key-kin"></i>虚线 · 跨枝影响</li>
+          <li><i class="key-ring"></i>淡环 · 同一年份</li>
+        </ul>
+        <p class="key-note">离原点的距离只表示时间。角度只表示所属星座臂。</p>
+      </aside>
+
+      <canvas class="minimap" id="minimap" width="168" height="168" aria-label="缩略星图"></canvas>
     </main>
 
     <p class="hint-bar">
-      <span>滚轮或拖拽横向巡游</span>
-      <span>悬停看短笺 · 点击打开档案</span>
-      <span><kbd>←</kbd><kbd>→</kbd> 相邻节点 · <kbd>Esc</kbd> 关闭 · <kbd>/</kbd> 搜索</span>
+      <span>拖拽平移 · 滚轮缩放 · 双击空白处放大</span>
+      <span>悬停点亮星座 · 点击打开档案</span>
+      <span><kbd>+</kbd><kbd>-</kbd> 缩放 · <kbd>0</kbd> 全图 · <kbd>←</kbd><kbd>→</kbd> 相邻 · <kbd>/</kbd> 搜索</span>
     </p>
 
     <footer class="colophon">
